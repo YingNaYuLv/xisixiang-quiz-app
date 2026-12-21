@@ -17,7 +17,7 @@ import {
   getMemoryRecord,
   isValidDateKey,
 } from './ebbinghaus';
-import { QUESTION_MAP } from './questions';
+import { MULTIPLE_COUNT, QUESTION_MAP, SINGLE_COUNT } from './questions';
 
 export const STORAGE_KEY = 'xisixiang_quiz_state_v1';
 
@@ -29,6 +29,9 @@ export const DEFAULT_SETTINGS: UserSettings = {
   groupSize: 10,
   autoNextSingle: true,
   wrongRemovalPolicy: 'after2',
+  customDrawSingleCount: 20,
+  customDrawMultipleCount: 10,
+  customDrawOrder: 'single-first',
 };
 
 export function createInitialState(now: number = Date.now()): AppState {
@@ -94,6 +97,23 @@ function normalizeState(raw: unknown, now: number = Date.now()): AppState | null
       rawSettings.wrongRemovalPolicy === 'manual'
         ? rawSettings.wrongRemovalPolicy
         : base.settings.wrongRemovalPolicy,
+    customDrawSingleCount:
+      typeof rawSettings.customDrawSingleCount === 'number' &&
+      Number.isFinite(rawSettings.customDrawSingleCount) &&
+      rawSettings.customDrawSingleCount >= 0
+        ? Math.min(SINGLE_COUNT, Math.round(rawSettings.customDrawSingleCount))
+        : base.settings.customDrawSingleCount,
+    customDrawMultipleCount:
+      typeof rawSettings.customDrawMultipleCount === 'number' &&
+      Number.isFinite(rawSettings.customDrawMultipleCount) &&
+      rawSettings.customDrawMultipleCount >= 0
+        ? Math.min(MULTIPLE_COUNT, Math.round(rawSettings.customDrawMultipleCount))
+        : base.settings.customDrawMultipleCount,
+    customDrawOrder:
+      rawSettings.customDrawOrder === 'single-first' ||
+      rawSettings.customDrawOrder === 'mixed'
+        ? rawSettings.customDrawOrder
+        : base.settings.customDrawOrder,
   };
 
   // Migrate memoryMap: clamp stages > 6 to stage 6 ('mastered') & clamp nextReviewAt to exam cutoff

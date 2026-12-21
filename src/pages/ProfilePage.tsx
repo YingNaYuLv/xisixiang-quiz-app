@@ -556,7 +556,7 @@ export const ProfilePage: React.FC = () => {
       </section>
 
       <p className="mt-6 text-center text-[11px] text-slate-400 dark:text-slate-500">
-        习思想刷题 v1.1.0 · 考前冲刺版 · 离线本地存储
+        习思想刷题 v1.2.0 · 考前冲刺版 · 离线本地存储
       </p>
 
       {/* Secondary Confirmation Modal */}

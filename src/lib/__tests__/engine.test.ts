@@ -3,7 +3,9 @@ import {
   ALL_QUESTIONS,
   CHAPTERS,
   MULTIPLE_COUNT,
+  QUESTION_MAP,
   SINGLE_COUNT,
+  drawCustomQuestions,
 } from '../questions';
 import {
   DEFAULT_EXAM_DATE,
@@ -341,5 +343,115 @@ describe('storage reducers, wrong book policies, cleanup, and backup', () => {
 
     expect(() => parseAndValidateBackupJson('not json', NOW)).toThrow();
     expect(() => parseAndValidateBackupJson('{"version":99}', NOW)).toThrow();
+  });
+
+  it('persists custom draw settings including zero counts and order mode', () => {
+    let state = createInitialState(NOW);
+    expect(state.settings.customDrawSingleCount).toBe(20);
+    expect(state.settings.customDrawMultipleCount).toBe(10);
+    expect(state.settings.customDrawOrder).toBe('single-first');
+
+    state = {
+      ...state,
+      settings: {
+        ...state.settings,
+        customDrawSingleCount: 0,
+        customDrawMultipleCount: 15,
+        customDrawOrder: 'mixed',
+      },
+    };
+    const restored = parseAndValidateBackupJson(exportBackupJson(state), NOW);
+    expect(restored.settings.customDrawSingleCount).toBe(0);
+    expect(restored.settings.customDrawMultipleCount).toBe(15);
+    expect(restored.settings.customDrawOrder).toBe('mixed');
+  });
+});
+
+describe('custom single/multiple random draw', () => {
+  it('draws exact counts with no duplicates and single-first ordering by default', () => {
+    const res = drawCustomQuestions({
+      singleCount: 20,
+      multipleCount: 10,
+      orderMode: 'single-first',
+    });
+    expect(res.questionIds).toHaveLength(30);
+    expect(new Set(res.questionIds).size).toBe(30);
+    expect(res.singleIds).toHaveLength(20);
+    expect(res.multipleIds).toHaveLength(10);
+
+    // First 20 must be single, last 10 must be multiple
+    res.questionIds.slice(0, 20).forEach((id) => {
+      expect(QUESTION_MAP.get(id)?.type).toBe('single');
+    });
+    res.questionIds.slice(20).forEach((id) => {
+      expect(QUESTION_MAP.get(id)?.type).toBe('multiple');
+    });
+  });
+
+  it('supports pure single, pure multiple, zero-zero, max-all, and over-max clamping', () => {
+    const pureSingle = drawCustomQuestions({
+      singleCount: 5,
+      multipleCount: 0,
+      orderMode: 'single-first',
+    });
+    expect(pureSingle.questionIds).toHaveLength(5);
+    expect(pureSingle.questionIds.every((id) => QUESTION_MAP.get(id)?.type === 'single')).toBe(true);
+
+    const pureMulti = drawCustomQuestions({
+      singleCount: 0,
+      multipleCount: 5,
+      orderMode: 'single-first',
+    });
+    expect(pureMulti.questionIds).toHaveLength(5);
+    expect(pureMulti.questionIds.every((id) => QUESTION_MAP.get(id)?.type === 'multiple')).toBe(true);
+
+    const zeroAll = drawCustomQuestions({
+      singleCount: 0,
+      multipleCount: 0,
+      orderMode: 'mixed',
+    });
+    expect(zeroAll.questionIds).toHaveLength(0);
+
+    const maxAll = drawCustomQuestions({
+      singleCount: 999,
+      multipleCount: 999,
+      orderMode: 'single-first',
+    });
+    expect(maxAll.singleIds).toHaveLength(SINGLE_COUNT);
+    expect(maxAll.multipleIds).toHaveLength(MULTIPLE_COUNT);
+    expect(maxAll.questionIds).toHaveLength(SINGLE_COUNT + MULTIPLE_COUNT);
+    expect(new Set(maxAll.questionIds).size).toBe(SINGLE_COUNT + MULTIPLE_COUNT);
+
+    // Chapter-scoped caps (导论: 7 single, 4 multiple)
+    const chapterDraw = drawCustomQuestions({
+      singleCount: 50,
+      multipleCount: 50,
+      orderMode: 'mixed',
+      chapterFilter: '导论',
+    });
+    expect(chapterDraw.availableSingle).toBe(7);
+    expect(chapterDraw.availableMultiple).toBe(4);
+    expect(chapterDraw.questionIds).toHaveLength(11);
+  });
+
+  it('shuffles both types together in mixed mode', () => {
+    // Deterministic seeded RNG so test is never flaky
+    let seed = 42;
+    const rng = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    const res = drawCustomQuestions({
+      singleCount: 15,
+      multipleCount: 15,
+      orderMode: 'mixed',
+      rng,
+    });
+    expect(res.questionIds).toHaveLength(30);
+    const firstHalfTypes = new Set(
+      res.questionIds.slice(0, 15).map((id) => QUESTION_MAP.get(id)?.type),
+    );
+    expect(firstHalfTypes.has('single')).toBe(true);
+    expect(firstHalfTypes.has('multiple')).toBe(true);
   });
 });

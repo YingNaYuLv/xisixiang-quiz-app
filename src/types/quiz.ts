@@ -17,6 +17,7 @@ export interface Question {
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type WrongRemovalPolicy = 'after1' | 'after2' | 'manual';
+export type QuestionOrderMode = 'single-first' | 'mixed';
 
 export interface MemoryRecord {
   questionId: number;
@@ -43,6 +44,9 @@ export interface UserSettings {
   groupSize: number;
   autoNextSingle: boolean;
   wrongRemovalPolicy: WrongRemovalPolicy;
+  customDrawSingleCount: number;
+  customDrawMultipleCount: number;
+  customDrawOrder: QuestionOrderMode;
 }
 
 export interface PracticeStats {
