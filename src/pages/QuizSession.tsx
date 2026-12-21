@@ -11,9 +11,12 @@ import {
 import { useApp } from '../context/AppContext';
 import { ALL_QUESTIONS, QUESTION_MAP } from '../lib/questions';
 import {
+  MAX_STAGE,
   buildAheadReviewGroup,
   buildStudyGroup,
   formatIntervalLabel,
+  formatShortDateTime,
+  getExamCutoffMs,
   getMemoryRecord,
 } from '../lib/ebbinghaus';
 import type { ActiveSessionConfig, MemoryRecord } from '../types/quiz';
@@ -405,6 +408,13 @@ export const QuizSession: React.FC<QuizSessionProps> = ({ config }) => {
     ? currentAnswer.fuzzyMemory
     : currentAnswer?.updatedMemory;
 
+  const examCutoffMs = getExamCutoffMs(state.settings.examDate);
+  const isCutoffClamped = Boolean(
+    effectiveMemory &&
+      effectiveMemory.lastReviewedAt < examCutoffMs &&
+      effectiveMemory.nextReviewAt === examCutoffMs,
+  );
+
   const isLastQuestion = currentIndex + 1 >= queue.length;
 
   return (
@@ -665,22 +675,47 @@ export const QuizSession: React.FC<QuizSessionProps> = ({ config }) => {
                 {currentAnswer.isCorrect ? (
                   currentAnswer.isFuzzy && effectiveMemory ? (
                     <>
-                      已保持在阶段 {effectiveMemory.stage}，将在{' '}
-                      <span className="font-semibold text-amber-700 dark:text-amber-300">
-                        {formatIntervalLabel(effectiveMemory.nextReviewAt - effectiveMemory.lastReviewedAt)}
-                      </span>{' '}
-                      提前巩固
+                      已保持在阶段 {effectiveMemory.stage}，
+                      {isCutoffClamped ? (
+                        <>
+                          考前截断至{' '}
+                          <span className="font-semibold text-amber-700 dark:text-amber-300">
+                            {formatShortDateTime(effectiveMemory.nextReviewAt)}
+                          </span>{' '}
+                          巩固
+                        </>
+                      ) : (
+                        <>
+                          将在{' '}
+                          <span className="font-semibold text-amber-700 dark:text-amber-300">
+                            {formatIntervalLabel(effectiveMemory.nextReviewAt - effectiveMemory.lastReviewedAt)}
+                          </span>{' '}
+                          提前巩固
+                        </>
+                      )}
                     </>
                   ) : effectiveMemory ? (
                     <>
                       {effectiveMemory.status === 'mastered'
-                        ? '恭喜！已达最高阶段 8，标记为已掌握'
-                        : `已推进至阶段 ${effectiveMemory.stage}`}{' '}
+                        ? `恭喜！已达第 ${MAX_STAGE} 阶段，标记为已掌握`
+                        : `已推进至阶段 ${effectiveMemory.stage} / ${MAX_STAGE}`}{' '}
                       ·{' '}
-                      <span className="font-semibold">
-                        {formatIntervalLabel(effectiveMemory.nextReviewAt - effectiveMemory.lastReviewedAt)}
-                      </span>
-                      复习
+                      {isCutoffClamped ? (
+                        <>
+                          考前截断至{' '}
+                          <span className="font-semibold">
+                            {formatShortDateTime(effectiveMemory.nextReviewAt)}
+                          </span>{' '}
+                          复习
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-semibold">
+                            {formatIntervalLabel(effectiveMemory.nextReviewAt - effectiveMemory.lastReviewedAt)}
+                          </span>
+                          复习
+                        </>
+                      )}
                     </>
                   ) : null
                 ) : (

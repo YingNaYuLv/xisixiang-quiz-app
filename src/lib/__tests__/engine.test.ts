@@ -6,16 +6,21 @@ import {
   SINGLE_COUNT,
 } from '../questions';
 import {
-  CRAM_INTERVALS,
-  STANDARD_INTERVALS,
+  DEFAULT_EXAM_DATE,
+  MAX_STAGE,
+  SPRINT_INTERVALS,
   applyCorrectAnswer,
   applyFuzzyAdjustment,
   applyWrongAnswer,
   buildStudyGroup,
+  calculateRecommendedDailyNewLimit,
+  clampReviewToExamCutoff,
+  getDaysUntilExam,
+  getExamCutoffMs,
   getLocalDateKey,
   getMemoryRecord,
   getPlanSummary,
-  rescheduleOnCurveChange,
+  reclampMemoryMapForExamDate,
 } from '../ebbinghaus';
 import {
   clearAllRecords,
@@ -31,7 +36,7 @@ import {
   toggleFavoriteInStore,
 } from '../storage';
 
-const NOW = new Date('2026-12-21T10:00:00+08:00').getTime();
+const NOW = new Date(2026, 11, 21, 10, 0, 0).getTime(); // 2026-12-21 10:00 local
 
 describe('question bank integrity', () => {
   it('loads all 346 questions with exact single/multiple counts and no manual-check notes', () => {
@@ -47,23 +52,47 @@ describe('question bank integrity', () => {
   });
 });
 
-describe('ebbinghaus engine', () => {
-  it('progresses stages 1..8 under standard and cram modes and marks mastered at stage 8', () => {
+describe('6-stage exam-sprint ebbinghaus engine', () => {
+  it('progresses stages 1..6 and marks mastered at stage 6', () => {
+    expect(MAX_STAGE).toBe(6);
     let rec = getMemoryRecord({}, 1);
-    for (let s = 1; s <= 8; s += 1) {
-      rec = applyCorrectAnswer(rec, 'standard', NOW);
+    for (let s = 1; s <= 6; s += 1) {
+      rec = applyCorrectAnswer(rec, DEFAULT_EXAM_DATE, NOW);
       expect(rec.stage).toBe(s);
-      expect(rec.nextReviewAt - NOW).toBe(STANDARD_INTERVALS[s - 1]);
-      expect(rec.status).toBe(s === 8 ? 'mastered' : 'learning');
+      expect(rec.nextReviewAt - NOW).toBe(SPRINT_INTERVALS[s - 1]);
+      expect(rec.status).toBe(s === 6 ? 'mastered' : 'learning');
     }
+  });
 
-    let cramRec = getMemoryRecord({}, 2);
-    cramRec = applyCorrectAnswer(cramRec, 'cram', NOW);
-    expect(cramRec.stage).toBe(1);
-    expect(cramRec.nextReviewAt - NOW).toBe(CRAM_INTERVALS[0]);
-    cramRec = applyCorrectAnswer(cramRec, 'cram', NOW);
-    expect(cramRec.stage).toBe(2);
-    expect(cramRec.nextReviewAt - NOW).toBe(CRAM_INTERVALS[1]);
+  it('clamps review timestamps to 22:00 on the day before exam', () => {
+    const dec28Morning = new Date(2026, 11, 28, 9, 0, 0).getTime();
+    const cutoff = getExamCutoffMs('2026-12-29');
+    expect(new Date(cutoff).getDate()).toBe(28);
+    expect(new Date(cutoff).getHours()).toBe(22);
+
+    const rec = {
+      questionId: 1,
+      status: 'learning' as const,
+      stage: 5,
+      nextReviewAt: dec28Morning - 1000,
+      reviewCount: 5,
+      lapseCount: 0,
+      lastReviewedAt: dec28Morning - 10_000,
+    };
+    const next = applyCorrectAnswer(rec, '2026-12-29', dec28Morning);
+    expect(next.stage).toBe(6);
+    expect(next.status).toBe('mastered');
+    expect(next.nextReviewAt).toBe(cutoff);
+
+    // After cutoff on exam eve, caps near-term review before end of exam day
+    const lateDec28 = new Date(2026, 11, 28, 22, 30, 0).getTime();
+    const clampedLate = clampReviewToExamCutoff(
+      lateDec28 + 2 * 24 * 3600 * 1000,
+      '2026-12-29',
+      lateDec28,
+    );
+    expect(clampedLate.wasClamped).toBe(true);
+    expect(clampedLate.nextReviewAt).toBe(lateDec28 + 2 * 3600 * 1000);
   });
 
   it('handles fuzzy adjustment without promoting stage and shortens interval', () => {
@@ -76,41 +105,64 @@ describe('ebbinghaus engine', () => {
       lapseCount: 0,
       lastReviewedAt: NOW - 50_000,
     };
-    const afterCorrect = applyCorrectAnswer(prev, 'standard', NOW);
+    const afterCorrect = applyCorrectAnswer(prev, DEFAULT_EXAM_DATE, NOW);
     expect(afterCorrect.stage).toBe(4);
 
-    const fuzzy = applyFuzzyAdjustment(prev, afterCorrect, 'standard', NOW);
+    const fuzzy = applyFuzzyAdjustment(prev, afterCorrect, DEFAULT_EXAM_DATE, NOW);
     expect(fuzzy.stage).toBe(3); // not promoted
     expect(fuzzy.status).toBe('learning');
-    expect(fuzzy.nextReviewAt - NOW).toBeLessThan(STANDARD_INTERVALS[2]);
+    expect(fuzzy.nextReviewAt - NOW).toBeLessThan(SPRINT_INTERVALS[2]);
   });
 
   it('resets stage to 1 and increments lapseCount on wrong answer', () => {
     const prev = {
       questionId: 9,
       status: 'mastered' as const,
-      stage: 8,
+      stage: 6,
       nextReviewAt: NOW - 1000,
-      reviewCount: 8,
+      reviewCount: 6,
       lapseCount: 0,
       lastReviewedAt: NOW - 100000,
     };
-    const wrong = applyWrongAnswer(prev, 'standard', NOW);
+    const wrong = applyWrongAnswer(prev, DEFAULT_EXAM_DATE, NOW);
     expect(wrong.stage).toBe(1);
     expect(wrong.status).toBe('learning');
     expect(wrong.lapseCount).toBe(1);
-    expect(wrong.nextReviewAt - NOW).toBe(STANDARD_INTERVALS[0]);
+    expect(wrong.nextReviewAt - NOW).toBe(SPRINT_INTERVALS[0]);
   });
 
-  it('reschedules review timestamps when switching curve mode', () => {
-    const rec = applyCorrectAnswer(getMemoryRecord({}, 1), 'standard', NOW);
-    const stage3 = applyCorrectAnswer(applyCorrectAnswer(rec, 'standard', NOW), 'standard', NOW);
-    const map = { 1: stage3 };
-    const cramMap = rescheduleOnCurveChange(map, 'cram');
-    expect(cramMap[1].nextReviewAt - NOW).toBe(CRAM_INTERVALS[2]);
+  it('calculates countdown, 9-day forecast, and recommended daily new limit', () => {
+    expect(getDaysUntilExam('2026-12-29', NOW)).toBe(8);
+
+    // 346 unseen, 8 days left, 2-day buffer => ceil(346 / 6) = 58
+    const rec = calculateRecommendedDailyNewLimit(346, 0, '2026-12-29', NOW);
+    expect(rec.recommended).toBe(58);
+    expect(rec.learningDays).toBe(6);
+    expect(rec.isBufferPhase).toBe(false);
+
+    // Stable mid-day after learning 10 new questions
+    const midDay = calculateRecommendedDailyNewLimit(336, 10, '2026-12-29', NOW);
+    expect(midDay.recommended).toBe(58);
+
+    // Last 2 days buffer phase splits across remaining days
+    const dec27 = new Date(2026, 11, 27, 10, 0, 0).getTime();
+    const lastTwo = calculateRecommendedDailyNewLimit(40, 0, '2026-12-29', dec27);
+    expect(lastTwo.isBufferPhase).toBe(true);
+    expect(lastTwo.learningDays).toBe(2);
+    expect(lastTwo.recommended).toBe(20);
+
+    const state = createInitialState(NOW);
+    const summary = getPlanSummary(ALL_QUESTIONS, {}, state.dailyNew, state.settings, NOW);
+    expect(summary.daysRemaining).toBe(8);
+    expect(summary.recommendedDailyNewLimit).toBe(58);
+    expect(summary.effectiveDailyNewLimit).toBe(58);
+    expect(summary.forecastDays).toHaveLength(9); // Dec 21..Dec 29 inclusive
+    expect(summary.forecastDays[0].isToday).toBe(true);
+    expect(summary.forecastDays[8].isExamDay).toBe(true);
+    expect(summary.forecastDays[8].label).toBe('12/29');
   });
 
-  it('prioritizes due items before new items up to groupSize and dailyNewLimit', () => {
+  it('prioritizes due items before new items up to groupSize and daily limit', () => {
     const memoryMap = {
       10: {
         questionId: 10,
@@ -134,20 +186,70 @@ describe('ebbinghaus engine', () => {
     const dailyNew = { date: getLocalDateKey(NOW), questionIds: [] };
     const settings = {
       ...createInitialState(NOW).settings,
+      autoDailyNewLimit: false,
       groupSize: 5,
       dailyNewLimit: 4,
     };
 
     const group = buildStudyGroup(ALL_QUESTIONS, memoryMap, dailyNew, settings, NOW);
-    expect(group.dueIds).toEqual([20, 10]); // earliest due first
+    expect(group.dueIds).toEqual([20, 10]);
     expect(group.newIds).toHaveLength(3);
     expect(group.questionIds).toHaveLength(5);
+  });
 
-    const summary = getPlanSummary(ALL_QUESTIONS, memoryMap, dailyNew, settings, NOW);
-    expect(summary.dueCount).toBe(2);
-    expect(summary.todayNewRemaining).toBe(4);
-    expect(summary.forecast7Days).toHaveLength(7);
-    expect(summary.forecast7Days[0].count).toBe(2);
+  it('smoothly maps legacy stage 7/8 and out-of-window review times on migration', () => {
+    const cutoff = getExamCutoffMs('2026-12-29');
+    const legacyBackup = JSON.stringify({
+      app: 'xisixiang-quiz-app',
+      data: {
+        version: 1,
+        memoryMap: {
+          1: {
+            questionId: 1,
+            status: 'learning',
+            stage: 7,
+            nextReviewAt: NOW + 15 * 24 * 3600 * 1000, // way after Dec 29
+            reviewCount: 7,
+            lapseCount: 0,
+            lastReviewedAt: NOW - 1000,
+          },
+          2: {
+            questionId: 2,
+            status: 'learning',
+            stage: 4,
+            nextReviewAt: NOW + 10 * 24 * 3600 * 1000,
+            reviewCount: 4,
+            lapseCount: 0,
+            lastReviewedAt: NOW - 1000,
+          },
+        },
+        wrongBook: {},
+        favorites: [5],
+        stats: { totalAttempts: 10, totalCorrect: 8, sequentialCursor: 4, lastStudiedAt: NOW },
+        dailyNew: { date: getLocalDateKey(NOW), questionIds: [] },
+        settings: {
+          theme: 'dark',
+          curveMode: 'standard',
+          dailyNewLimit: 20,
+          groupSize: 10,
+          autoNextSingle: true,
+          wrongRemovalPolicy: 'after2',
+        },
+      },
+    });
+
+    const migrated = parseAndValidateBackupJson(legacyBackup, NOW);
+    expect(migrated.settings.examDate).toBe('2026-12-29');
+    expect(migrated.settings.autoDailyNewLimit).toBe(true);
+    expect(migrated.memoryMap[1].stage).toBe(6);
+    expect(migrated.memoryMap[1].status).toBe('mastered');
+    expect(migrated.memoryMap[1].nextReviewAt).toBe(cutoff);
+    expect(migrated.memoryMap[2].stage).toBe(4);
+    expect(migrated.memoryMap[2].nextReviewAt).toBe(cutoff);
+    expect(migrated.favorites).toEqual([5]);
+
+    const reclamped = reclampMemoryMapForExamDate(migrated.memoryMap, '2026-12-26', NOW);
+    expect(reclamped[2].nextReviewAt).toBe(getExamCutoffMs('2026-12-26'));
   });
 });
 
@@ -166,14 +268,12 @@ describe('storage reducers, wrong book policies, cleanup, and backup', () => {
     expect(res2.removedFromWrong).toBe(true);
     expect(res2.nextState.wrongBook[1]).toBeUndefined();
 
-    // after1 policy
     let s1 = createInitialState(NOW);
     s1 = { ...s1, settings: { ...s1.settings, wrongRemovalPolicy: 'after1' } };
     s1 = recordAnswerInStore(s1, { questionId: 2, isCorrect: false, mode: 'random', now: NOW }).nextState;
     s1 = recordAnswerInStore(s1, { questionId: 2, isCorrect: true, mode: 'wrong', now: NOW + 1000 }).nextState;
     expect(s1.wrongBook[2]).toBeUndefined();
 
-    // manual policy
     let sm = createInitialState(NOW);
     sm = { ...sm, settings: { ...sm.settings, wrongRemovalPolicy: 'manual' } };
     sm = recordAnswerInStore(sm, { questionId: 3, isCorrect: false, mode: 'random', now: NOW }).nextState;
@@ -237,6 +337,7 @@ describe('storage reducers, wrong book policies, cleanup, and backup', () => {
     const restored = parseAndValidateBackupJson(json, NOW);
     expect(restored.favorites).toEqual([12]);
     expect(restored.wrongBook[3].wrongCount).toBe(1);
+    expect(restored.settings.examDate).toBe('2026-12-29');
 
     expect(() => parseAndValidateBackupJson('not json', NOW)).toThrow();
     expect(() => parseAndValidateBackupJson('{"version":99}', NOW)).toThrow();

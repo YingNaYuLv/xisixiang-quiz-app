@@ -7,7 +7,7 @@ import type {
   QuizMode,
   UserSettings,
 } from '../types/quiz';
-import { rescheduleOnCurveChange } from '../lib/ebbinghaus';
+import { reclampMemoryMapForExamDate } from '../lib/ebbinghaus';
 import {
   clearAllRecords,
   clearFavorites,
@@ -227,8 +227,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const prev = stateRef.current;
       const nextSettings: UserSettings = { ...prev.settings, ...patch };
       const nextMemoryMap =
-        patch.curveMode && patch.curveMode !== prev.settings.curveMode
-          ? rescheduleOnCurveChange(prev.memoryMap, patch.curveMode)
+        patch.examDate && patch.examDate !== prev.settings.examDate
+          ? reclampMemoryMapForExamDate(prev.memoryMap, patch.examDate)
           : prev.memoryMap;
       commitState({
         ...prev,

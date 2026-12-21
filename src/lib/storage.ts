@@ -6,11 +6,16 @@ import type {
   WrongRecord,
 } from '../types/quiz';
 import {
+  DEFAULT_EXAM_DATE,
+  MAX_STAGE,
   applyCorrectAnswer,
   applyFuzzyAdjustment,
   applyWrongAnswer,
+  clampReviewToExamCutoff,
+  getExamCutoffMs,
   getLocalDateKey,
   getMemoryRecord,
+  isValidDateKey,
 } from './ebbinghaus';
 import { QUESTION_MAP } from './questions';
 
@@ -18,8 +23,9 @@ export const STORAGE_KEY = 'xisixiang_quiz_state_v1';
 
 export const DEFAULT_SETTINGS: UserSettings = {
   theme: 'system',
-  curveMode: 'standard',
-  dailyNewLimit: 20,
+  examDate: DEFAULT_EXAM_DATE,
+  autoDailyNewLimit: true,
+  dailyNewLimit: 58,
   groupSize: 10,
   autoNextSingle: true,
   wrongRemovalPolicy: 'after2',
@@ -51,7 +57,46 @@ function normalizeState(raw: unknown, now: number = Date.now()): AppState | null
   if (obj.version !== 1) return null;
 
   const base = createInitialState(now);
+  const rawSettings = (obj.settings ?? {}) as Record<string, unknown>;
 
+  const examDate = isValidDateKey(rawSettings.examDate)
+    ? rawSettings.examDate
+    : DEFAULT_EXAM_DATE;
+
+  const settings: UserSettings = {
+    theme:
+      rawSettings.theme === 'light' ||
+      rawSettings.theme === 'dark' ||
+      rawSettings.theme === 'system'
+        ? rawSettings.theme
+        : base.settings.theme,
+    examDate,
+    // Legacy v1 backups without autoDailyNewLimit smoothly enable auto-planning
+    autoDailyNewLimit:
+      typeof rawSettings.autoDailyNewLimit === 'boolean'
+        ? rawSettings.autoDailyNewLimit
+        : true,
+    dailyNewLimit:
+      typeof rawSettings.dailyNewLimit === 'number' && rawSettings.dailyNewLimit > 0
+        ? Math.min(400, Math.round(rawSettings.dailyNewLimit))
+        : base.settings.dailyNewLimit,
+    groupSize:
+      typeof rawSettings.groupSize === 'number' && rawSettings.groupSize > 0
+        ? Math.min(50, Math.round(rawSettings.groupSize))
+        : base.settings.groupSize,
+    autoNextSingle:
+      typeof rawSettings.autoNextSingle === 'boolean'
+        ? rawSettings.autoNextSingle
+        : base.settings.autoNextSingle,
+    wrongRemovalPolicy:
+      rawSettings.wrongRemovalPolicy === 'after1' ||
+      rawSettings.wrongRemovalPolicy === 'after2' ||
+      rawSettings.wrongRemovalPolicy === 'manual'
+        ? rawSettings.wrongRemovalPolicy
+        : base.settings.wrongRemovalPolicy,
+  };
+
+  // Migrate memoryMap: clamp stages > 6 to stage 6 ('mastered') & clamp nextReviewAt to exam cutoff
   const memoryMap: Record<number, MemoryRecord> = {};
   if (obj.memoryMap && typeof obj.memoryMap === 'object') {
     for (const [key, val] of Object.entries(obj.memoryMap as Record<string, unknown>)) {
@@ -60,15 +105,29 @@ function normalizeState(raw: unknown, now: number = Date.now()): AppState | null
         continue;
       }
       const r = val as Record<string, unknown>;
-      const status =
+      const rawStatus =
         r.status === 'new' || r.status === 'learning' || r.status === 'mastered'
           ? r.status
           : 'new';
+      const rawStage = typeof r.stage === 'number' ? Math.max(0, Math.round(r.stage)) : 0;
+      const clampedStage = Math.min(MAX_STAGE, rawStage);
+      const status: MemoryRecord['status'] =
+        rawStatus === 'new'
+          ? 'new'
+          : clampedStage >= MAX_STAGE || rawStatus === 'mastered'
+            ? 'mastered'
+            : 'learning';
+      const rawNext = typeof r.nextReviewAt === 'number' ? r.nextReviewAt : 0;
+      const nextReviewAt =
+        status !== 'new' && rawNext > 0
+          ? clampReviewToExamCutoff(rawNext, examDate, now).nextReviewAt
+          : rawNext;
+
       memoryMap[id] = {
         questionId: id,
         status,
-        stage: typeof r.stage === 'number' ? Math.max(0, Math.min(8, r.stage)) : 0,
-        nextReviewAt: typeof r.nextReviewAt === 'number' ? r.nextReviewAt : 0,
+        stage: status === 'mastered' ? MAX_STAGE : clampedStage,
+        nextReviewAt,
         reviewCount: typeof r.reviewCount === 'number' ? Math.max(0, r.reviewCount) : 0,
         lapseCount: typeof r.lapseCount === 'number' ? Math.max(0, r.lapseCount) : 0,
         lastReviewedAt: typeof r.lastReviewedAt === 'number' ? r.lastReviewedAt : 0,
@@ -132,38 +191,6 @@ function normalizeState(raw: unknown, now: number = Date.now()): AppState | null
       : [],
   };
 
-  const rawSettings = (obj.settings ?? {}) as Record<string, unknown>;
-  const settings: UserSettings = {
-    theme:
-      rawSettings.theme === 'light' ||
-      rawSettings.theme === 'dark' ||
-      rawSettings.theme === 'system'
-        ? rawSettings.theme
-        : base.settings.theme,
-    curveMode:
-      rawSettings.curveMode === 'standard' || rawSettings.curveMode === 'cram'
-        ? rawSettings.curveMode
-        : base.settings.curveMode,
-    dailyNewLimit:
-      typeof rawSettings.dailyNewLimit === 'number' && rawSettings.dailyNewLimit > 0
-        ? Math.min(200, Math.round(rawSettings.dailyNewLimit))
-        : base.settings.dailyNewLimit,
-    groupSize:
-      typeof rawSettings.groupSize === 'number' && rawSettings.groupSize > 0
-        ? Math.min(50, Math.round(rawSettings.groupSize))
-        : base.settings.groupSize,
-    autoNextSingle:
-      typeof rawSettings.autoNextSingle === 'boolean'
-        ? rawSettings.autoNextSingle
-        : base.settings.autoNextSingle,
-    wrongRemovalPolicy:
-      rawSettings.wrongRemovalPolicy === 'after1' ||
-      rawSettings.wrongRemovalPolicy === 'after2' ||
-      rawSettings.wrongRemovalPolicy === 'manual'
-        ? rawSettings.wrongRemovalPolicy
-        : base.settings.wrongRemovalPolicy,
-  };
-
   return {
     version: 1,
     memoryMap,
@@ -198,6 +225,7 @@ export interface AnswerUpdateResult {
   nextState: AppState;
   previousMemory?: MemoryRecord;
   updatedMemory?: MemoryRecord;
+  wasClamped: boolean;
   removedFromWrong: boolean;
   wrongStreakNow: number;
 }
@@ -259,8 +287,11 @@ export function recordAnswerInStore(
   let nextDailyNew = state.dailyNew;
   let previousMemory: MemoryRecord | undefined;
   let updatedMemory: MemoryRecord | undefined;
+  let wasClamped = false;
 
   if (mode === 'ebbinghaus') {
+    const examDate = state.settings.examDate;
+    const cutoff = getExamCutoffMs(examDate);
     previousMemory = getMemoryRecord(state.memoryMap, questionId);
     const todayKey = getLocalDateKey(now);
     const currentDailyIds =
@@ -274,11 +305,9 @@ export function recordAnswerInStore(
     }
 
     if (isRequeued && isCorrect) {
-      // Passing a re-queued wrong card inside the same group finishes consolidation
-      // without artificially jumping ahead of stage 1.
       const interval = applyCorrectAnswer(
         { ...previousMemory, stage: 0 },
-        state.settings.curveMode,
+        examDate,
         now,
       );
       updatedMemory = {
@@ -287,10 +316,12 @@ export function recordAnswerInStore(
         reviewCount: previousMemory.reviewCount + 1,
       };
     } else if (isCorrect) {
-      updatedMemory = applyCorrectAnswer(previousMemory, state.settings.curveMode, now);
+      updatedMemory = applyCorrectAnswer(previousMemory, examDate, now);
     } else {
-      updatedMemory = applyWrongAnswer(previousMemory, state.settings.curveMode, now);
+      updatedMemory = applyWrongAnswer(previousMemory, examDate, now);
     }
+
+    wasClamped = now < cutoff && updatedMemory.nextReviewAt === cutoff;
 
     nextMemoryMap = {
       ...state.memoryMap,
@@ -308,6 +339,7 @@ export function recordAnswerInStore(
     },
     previousMemory,
     updatedMemory,
+    wasClamped,
     removedFromWrong,
     wrongStreakNow,
   };
@@ -323,7 +355,7 @@ export function markFuzzyInStore(
   const adjustedRecord = applyFuzzyAdjustment(
     previousRecord,
     currentRecord,
-    state.settings.curveMode,
+    state.settings.examDate,
     now,
   );
   return {

@@ -15,14 +15,13 @@ export interface Question {
   explanation: string;
 }
 
-export type CurveMode = 'standard' | 'cram';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type WrongRemovalPolicy = 'after1' | 'after2' | 'manual';
 
 export interface MemoryRecord {
   questionId: number;
   status: 'new' | 'learning' | 'mastered';
-  stage: number; // 0..8
+  stage: number; // 0..6 (stage 6 = mastered)
   nextReviewAt: number;
   reviewCount: number;
   lapseCount: number;
@@ -38,8 +37,9 @@ export interface WrongRecord {
 
 export interface UserSettings {
   theme: ThemeMode;
-  curveMode: CurveMode;
-  dailyNewLimit: number;
+  examDate: string; // 'YYYY-MM-DD', default '2026-12-29'
+  autoDailyNewLimit: boolean; // default true
+  dailyNewLimit: number; // manual override value when autoDailyNewLimit is false
   groupSize: number;
   autoNextSingle: boolean;
   wrongRemovalPolicy: WrongRemovalPolicy;

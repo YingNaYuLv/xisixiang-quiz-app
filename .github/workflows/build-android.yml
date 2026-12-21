@@ -66,8 +66,9 @@ jobs:
           tag_name: latest
           name: 习思想刷题 Android APK (Latest)
           body: |
-            自动构建生成的安卓离线刷题安装包（Debug APK）。
+            自动构建生成的安卓离线刷题安装包（Debug APK · 考前冲刺版 v1.1.0）。
             - 下载下方 `xisixiang-quiz-debug.apk` 到安卓手机直接安装即可离线使用。
             - 内置全部 346 道题库（单选 201 题 / 多选 145 题），零网络依赖。
+            - 默认倒计时 `2026-12-29` 考试，6 阶短周期冲刺曲线（5分 → 30分 → 4时 → 12时 → 1天 → 2天），考前自动截断至前一天 22:00，并按考期自动计算每日新学题量。
           files: dist-apk/xisixiang-quiz-debug.apk
           make_latest: true

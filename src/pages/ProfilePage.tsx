@@ -3,17 +3,25 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Minus,
+  Plus,
   RotateCcw,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ALL_QUESTIONS, TOTAL_COUNT } from '../lib/questions';
-import { getPlanSummary } from '../lib/ebbinghaus';
+import {
+  DEFAULT_EXAM_DATE,
+  formatMonthDay,
+  formatShortDateTime,
+  getPlanSummary,
+} from '../lib/ebbinghaus';
 import { exportBackupJson } from '../lib/storage';
 import { ConfirmModal } from '../components/ConfirmModal';
-import type { CurveMode, ThemeMode, WrongRemovalPolicy } from '../types/quiz';
+import type { ThemeMode, WrongRemovalPolicy } from '../types/quiz';
 
 interface PendingConfirm {
   title: string;
@@ -59,6 +67,24 @@ export const ProfilePage: React.FC = () => {
 
   const wrongCount = Object.keys(state.wrongBook).length;
   const favCount = state.favorites.length;
+  const examMonthDay = formatMonthDay(state.settings.examDate);
+  const cutoffLabel = formatShortDateTime(summary.examCutoffMs);
+
+  const handleManualDailyLimit = (nextValue: number) => {
+    const clamped = Math.max(1, Math.min(400, Math.round(nextValue)));
+    updateSettings({
+      autoDailyNewLimit: false,
+      dailyNewLimit: clamped,
+    });
+  };
+
+  const handleRestoreRecommended = () => {
+    updateSettings({
+      autoDailyNewLimit: true,
+      dailyNewLimit: Math.max(1, summary.recommendedDailyNewLimit || 1),
+    });
+    showToast(`已恢复系统最佳推荐（每日 ${summary.recommendedDailyNewLimit} 题）`);
+  };
 
   const openExportModal = () => {
     const json = exportBackupJson(state);
@@ -250,51 +276,148 @@ export const ProfilePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Curve Mode */}
+        {/* Exam Date Setting */}
         <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
-          <div className="text-[14px] text-slate-700 dark:text-slate-200">记忆曲线模式</div>
-          <div className="mt-2.5 grid grid-cols-2 gap-2">
-            {(
-              [
-                {
-                  value: 'standard',
-                  title: '标准艾宾浩斯',
-                  desc: '5分 → 30分 → 12时 → 15天',
-                },
-                {
-                  value: 'cram',
-                  title: '考前突击压缩',
-                  desc: '5分 → 20分 → 2时 → 4天',
-                },
-              ] as Array<{ value: CurveMode; title: string; desc: string }>
-            ).map((item) => {
-              const active = state.settings.curveMode === item.value;
-              return (
+          <div className="flex items-center justify-between">
+            <label
+              htmlFor="settings-exam-date"
+              className="text-[14px] text-slate-700 dark:text-slate-200"
+            >
+              考试截止日期
+            </label>
+            <div className="flex items-center gap-2">
+              {state.settings.examDate !== DEFAULT_EXAM_DATE && (
                 <button
-                  key={item.value}
                   type="button"
-                  onClick={() => updateSettings({ curveMode: item.value })}
-                  className={`rounded-2xl border p-3 text-left transition ${
-                    active
-                      ? 'border-teal-500 bg-teal-50/70 dark:border-teal-400 dark:bg-teal-950/40'
-                      : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/60'
-                  }`}
+                  onClick={() => updateSettings({ examDate: DEFAULT_EXAM_DATE })}
+                  className="text-[11px] font-medium text-teal-600 dark:text-teal-400"
                 >
-                  <div
-                    className={`text-[13px] font-semibold ${
-                      active
-                        ? 'text-teal-700 dark:text-teal-300'
-                        : 'text-slate-700 dark:text-slate-200'
-                    }`}
-                  >
-                    {item.title}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    {item.desc}
-                  </div>
+                  恢复默认
                 </button>
-              );
-            })}
+              )}
+              <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-700 tabular-nums dark:bg-teal-950/60 dark:text-teal-300">
+                {summary.daysRemaining > 0
+                  ? `剩 ${summary.daysRemaining} 天`
+                  : summary.daysRemaining === 0
+                    ? '今天'
+                    : '已过'}
+              </span>
+            </div>
+          </div>
+          <input
+            id="settings-exam-date"
+            type="date"
+            value={state.settings.examDate}
+            onChange={(e) => {
+              if (e.target.value) {
+                updateSettings({ examDate: e.target.value });
+              }
+            }}
+            className="mt-2 min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-[14px] font-medium text-slate-800 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100"
+          />
+
+          <div className="mt-3 rounded-2xl border border-teal-200/70 bg-teal-50/60 p-3 dark:border-teal-800/60 dark:bg-teal-950/30">
+            <div className="text-[12px] font-semibold text-teal-800 dark:text-teal-200">
+              考前 6 阶短周期冲刺曲线
+            </div>
+            <div className="mt-0.5 text-[11px] text-teal-700/85 dark:text-teal-300/85">
+              5分钟 → 30分钟 → 4小时 → 12小时 → 1天 → 2天（第 6 阶段答对即掌握）
+            </div>
+            <div className="mt-0.5 text-[11px] text-teal-700/75 dark:text-teal-300/75">
+              考前截断兜底：最晚安排在 {cutoffLabel}
+            </div>
+          </div>
+        </div>
+
+        {/* Daily New Limit & Auto-Planning */}
+        <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[14px] text-slate-700 dark:text-slate-200">
+                每日新学题量
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                {state.settings.autoDailyNewLimit
+                  ? `按 ${examMonthDay} 考期自动规划`
+                  : `手动设定（推荐 ${summary.recommendedDailyNewLimit} 题/天）`}
+              </div>
+            </div>
+            {state.settings.autoDailyNewLimit ? (
+              <span className="flex shrink-0 items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-medium text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                <Sparkles className="h-3 w-3" />
+                自动规划
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleRestoreRecommended}
+                className="flex shrink-0 items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-700 active:scale-95 dark:bg-teal-950/60 dark:text-teal-300"
+              >
+                <RotateCcw className="h-3 w-3" />
+                恢复系统最佳推荐
+              </button>
+            )}
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/70">
+            <button
+              type="button"
+              aria-label="减少每日新学题量"
+              onClick={() => handleManualDailyLimit(summary.effectiveDailyNewLimit - 5)}
+              className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-slate-700 shadow-sm active:scale-95 dark:bg-[#17202A] dark:text-slate-200"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
+            <div className="text-[16px] font-bold text-slate-900 tabular-nums dark:text-slate-100">
+              {summary.effectiveDailyNewLimit}{' '}
+              <span className="text-[12px] font-normal text-slate-400">题 / 天</span>
+            </div>
+            <button
+              type="button"
+              aria-label="增加每日新学题量"
+              onClick={() => handleManualDailyLimit(summary.effectiveDailyNewLimit + 5)}
+              className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-slate-700 shadow-sm active:scale-95 dark:bg-[#17202A] dark:text-slate-200"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="mt-2 grid grid-cols-4 gap-1.5">
+            {[20, 40, 60, 80].map((num) => (
+              <button
+                key={num}
+                type="button"
+                onClick={() => handleManualDailyLimit(num)}
+                className={`h-8 rounded-lg border text-[12px] font-medium tabular-nums ${
+                  !state.settings.autoDailyNewLimit && state.settings.dailyNewLimit === num
+                    ? 'border-teal-500 bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                }`}
+              >
+                {num}题
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Group size */}
+        <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-4 dark:border-slate-800">
+          <span className="text-[14px] text-slate-700 dark:text-slate-200">每组学习题量</span>
+          <div className="flex gap-1.5">
+            {[5, 10, 15, 20].map((num) => (
+              <button
+                key={num}
+                type="button"
+                onClick={() => updateSettings({ groupSize: num })}
+                className={`h-8 min-w-[38px] rounded-lg border text-[12px] font-medium tabular-nums ${
+                  state.settings.groupSize === num
+                    ? 'border-teal-500 bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                }`}
+              >
+                {num}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -327,47 +450,6 @@ export const ProfilePage: React.FC = () => {
               }`}
             />
           </button>
-        </div>
-
-        {/* Daily new limit & group size */}
-        <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-4 dark:border-slate-800">
-          <span className="text-[14px] text-slate-700 dark:text-slate-200">每日新学题量</span>
-          <div className="flex gap-1.5">
-            {[10, 20, 30, 50].map((num) => (
-              <button
-                key={num}
-                type="button"
-                onClick={() => updateSettings({ dailyNewLimit: num })}
-                className={`h-8 min-w-[38px] rounded-lg border text-[12px] font-medium tabular-nums ${
-                  state.settings.dailyNewLimit === num
-                    ? 'border-teal-500 bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300'
-                    : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
-                }`}
-              >
-                {num}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="mt-3 flex items-center justify-between">
-          <span className="text-[14px] text-slate-700 dark:text-slate-200">每组学习题量</span>
-          <div className="flex gap-1.5">
-            {[5, 10, 15, 20].map((num) => (
-              <button
-                key={num}
-                type="button"
-                onClick={() => updateSettings({ groupSize: num })}
-                className={`h-8 min-w-[38px] rounded-lg border text-[12px] font-medium tabular-nums ${
-                  state.settings.groupSize === num
-                    ? 'border-teal-500 bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300'
-                    : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
-                }`}
-              >
-                {num}
-              </button>
-            ))}
-          </div>
         </div>
 
         {/* Wrong Removal Strategy */}
@@ -474,7 +556,7 @@ export const ProfilePage: React.FC = () => {
       </section>
 
       <p className="mt-6 text-center text-[11px] text-slate-400 dark:text-slate-500">
-        习思想刷题 v1.0.0 · 离线本地存储 · 个人课程复习工具
+        习思想刷题 v1.1.0 · 考前冲刺版 · 离线本地存储
       </p>
 
       {/* Secondary Confirmation Modal */}
