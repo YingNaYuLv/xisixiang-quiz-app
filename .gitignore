@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-apk/
+.DS_Store
+*.log
+*.docx
+*.pdf
+*.mp4
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/build/
+.idea/
+.vscode/
